@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Songo - Version Distante (PHP)</title>
+    <style>
+        * { user-select: none; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1e3c2c 0%, #2a5a3a 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+        }
+        .game-container {
+            background: #8B6914;
+            background-image: radial-gradient(circle at 25% 40%, rgba(255,215,0,0.2) 2%, transparent 2.5%);
+            background-size: 35px 35px;
+            border-radius: 50px;
+            padding: 30px 25px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.5), inset 0 1px 3px rgba(255,255,200,0.5);
+            border: 3px solid #DAA520;
+        }
+        .board {
+            background: #8B5A2B;
+            border-radius: 25px;
+            padding: 20px;
+            box-shadow: inset 0 0 15px rgba(0,0,0,0.4), 0 5px 15px rgba(0,0,0,0.3);
+        }
+        .player { text-align: center; margin: 5px 0; }
+        .player-name {
+            font-size: 22px;
+            font-weight: bold;
+            padding: 8px 25px;
+            border-radius: 40px;
+            display: inline-block;
+            margin: 5px;
+            transition: all 0.2s;
+        }
+        .player-south .player-name { background: #2c5f2d; color: #ffd700; border: 2px solid #ffd700; }
+        .player-north .player-name { background: #8b0000; color: #ffd700; border: 2px solid #ffd700; }
+        .active-turn { box-shadow: 0 0 0 3px #ffaa00, 0 0 0 6px #ffdd77 !important; transform: scale(1.03); }
+        .score { font-size: 20px; margin-left: 12px; background: rgba(0,0,0,0.75); color: #ffd966; padding: 5px 15px; border-radius: 30px; display: inline-block; }
+        .row { display: flex; justify-content: center; gap: 10px; margin: 12px 0; flex-wrap: wrap; }
+        .pit {
+            width: 75px;
+            height: 75px;
+            background: radial-gradient(circle at 35% 35%, #F5DEB3, #C4A67A);
+            border-radius: 50%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.15s;
+            box-shadow: 0 6px 0 #6B4E1A, inset 0 1px 4px rgba(255,255,220,0.9);
+            border: 1px solid #FFE4AA;
+        }
+        .pit:hover:not(.disabled-pit) { transform: translateY(-3px); box-shadow: 0 9px 0 #6B4E1A; }
+        .pit.disabled-pit { opacity: 0.55; cursor: not-allowed; filter: grayscale(0.15); }
+        .seeds { font-size: 28px; font-weight: bold; color: #2c1810; }
+        .pit-number { font-size: 10px; background: rgba(255,235,180,0.9); padding: 2px 6px; border-radius: 20px; margin-top: 3px; }
+        .pit-label { font-size: 9px; background: #5c3a1a; color: #ffdd99; padding: 1px 5px; border-radius: 12px; margin-top: 2px; }
+        .controls { margin-top: 25px; text-align: center; display: flex; gap: 15px; justify-content: center; flex-wrap: wrap; }
+        button { background: #3d2a1a; color: #ffdd99; border: none; padding: 10px 25px; font-size: 16px; font-weight: bold; border-radius: 40px; cursor: pointer; transition: 0.2s; }
+        button:hover { background: #5a3e25; color: #ffefb9; }
+        .message { background: rgba(0,0,0,0.85); color: #ffd966; padding: 12px 18px; border-radius: 40px; margin-top: 20px; font-size: 15px; text-align: center; }
+        .player-id { font-size: 14px; margin-top: 10px; color: #ffefb9; text-align: center; background: rgba(0,0,0,0.5); padding: 6px; border-radius: 30px; }
+        @media (max-width: 650px) { .pit { width: 55px; height: 55px; } .seeds { font-size: 22px; } }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <div class="board">
+            <div class="player player-north">
+                <div><span class="player-name">🏹 JOUEUR NORD 🏹</span><span class="score" id="northScore">0</span></div>
+            </div>
+            <div class="row" id="northRow"></div>
+            <div class="row" id="southRow"></div>
+            <div class="player player-south">
+                <div><span class="player-name">🛡️ JOUEUR SUD 🛡️</span><span class="score" id="southScore">0</span></div>
+            </div>
+        </div>
+        <div class="controls">
+            <button id="joinBtn">🎮 REJOINDRE LA PARTIE</button>
+            <button id="newGameBtn">🔄 NOUVELLE PARTIE</button>
+        </div>
+        <div class="message" id="messageArea">🌐 Clique sur "Rejoindre" pour commencer</div>
+        <div class="player-id" id="playerIdDisplay"></div>
+    </div>
+</div>
+
+<script>
+    // Configuration de l'API
+    const API_URL = "http://localhost:8000/api";
+    
+    let myRole = null;
+    let gameState = null;
+    let pollingInterval = null;
+    
+    // Récupérer l'état du jeu
+    async function fetchGameState() {//recupere l'etat du jeu depuis le serveur AJAX
+        try {
+            const response = await fetch(`${API_URL}/game.php`);//envoie une requete HTTP GET au serveur
+            if (!response.ok) throw new Error("Erreur HTTP " + response.status);
+            const data = await response.json();//convertit la reponse en objet javascript 
+            gameState = data;//stocke letat du jeu
+            updateUI();//met a jour l'affichage
+            return true;
+        } catch(e) {
+            console.error("fetchGameState error:", e);
+            document.getElementById("messageArea").innerHTML = "❌ Impossible de contacter le serveur";
+            return false;
+        }
+    }
+    
+    // Jouer un coup
+    async function makeMove(pitIndex) {
+        if (!myRole) {//verifie que le joueur a rejoint la partie
+            alert("Rejoins d'abord la partie !");
+            return;
+        }
+        if (!gameState || gameState.winner) {
+            alert("Partie terminée");
+            return;
+        }
+        if (gameState.currentPlayer !== myRole) {//verifie que c'est son tour
+            alert("Ce n'est pas ton tour !");
+            return;
+        }
+        
+        try {
+            const response = await fetch(`${API_URL}/move.php`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ player: myRole, pitIndex: pitIndex })
+            });
+            const result = await response.json();
+            if (result.success) {//recharger l'etat apres le coup
+                await fetchGameState();
+            } else {
+                alert("Coup invalide: " + (result.message || ""));
+            }
+        } catch(e) {
+            console.error("makeMove error:", e);
+            alert("Erreur réseau");
+        }
+    }
+    
+    // Rejoindre la partie
+    async function joinGame() {//demande au serveur d'ttribuer un roleSUD OU NORD
+        try {
+            const response = await fetch(`${API_URL}/join.php`, { method: "POST" });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const data = await response.json();
+            myRole = data.role;
+            const roleName = myRole === "south" ? "SUD" : (myRole === "north" ? "NORD" : "SPECTATEUR");
+            document.getElementById("playerIdDisplay").innerHTML = `👤 Tu es : ${roleName}`;
+            document.getElementById("messageArea").innerHTML = `✅ Tu as rejoint en tant que ${roleName}`;
+            await fetchGameState();
+            startPolling();
+        } catch(e) {
+            console.error("joinGame error:", e);
+            alert("Erreur pour rejoindre: " + e.message);
+        }
+    }
+    
+    // Nouvelle partie
+    async function resetGame() {//demande au serveur de reiinitialiser la partie
+        try {
+            await fetch(`${API_URL}/reset.php`, { method: "POST" });
+            myRole = null;
+            document.getElementById("playerIdDisplay").innerHTML = "";
+            document.getElementById("messageArea").innerHTML = "🔄 Nouvelle partie. Clique sur Rejoindre.";
+            await fetchGameState();
+        } catch(e) {
+            console.error("resetGame error:", e);
+            alert("Erreur reset");
+        }
+    }
+    
+    // Polling
+    function startPolling() {//lancer le raffraichissement automatique
+        if(pollingInterval) clearInterval(pollingInterval);
+        pollingInterval = setInterval(fetchGameState, 1500);
+    }
+    
+    // Mettre à jour l'affichage
+    function updateUI() {//mettre a jour les donnes recus du serveur
+        if(!gameState) return;
+        
+        document.getElementById("southScore").textContent = gameState.southScore;
+        document.getElementById("northScore").textContent = gameState.northScore;
+        
+        const southRow = document.getElementById("southRow");
+        const northRow = document.getElementById("northRow");
+        southRow.innerHTML = "";
+        northRow.innerHTML = "";
+        
+        for(let i=0; i<7; i++) {//creer les cases sud
+            // Case Sud
+            const sPit = document.createElement("div");
+            sPit.className = "pit";
+            const sActive = (gameState.gameActive && !gameState.winner && gameState.currentPlayer === "south" && myRole === "south");//la case est active si et seulement si cest son tour
+            if(!sActive) sPit.classList.add("disabled-pit");
+            sPit.innerHTML = `<div class="seeds">${gameState.southPits[i]}</div><div class="pit-number">case ${i+1}</div><div class="pit-label">sud</div>`;
+            sPit.addEventListener("click", (function(idx){ return function(){ makeMove(idx); }; })(i));
+            southRow.appendChild(sPit);
+            
+            // Case Nord
+            const nPit = document.createElement("div");
+            nPit.className = "pit";
+            const nActive = (gameState.gameActive && !gameState.winner && gameState.currentPlayer === "north" && myRole === "north");
+            if(!nActive) nPit.classList.add("disabled-pit");
+            nPit.innerHTML = `<div class="seeds">${gameState.northPits[i]}</div><div class="pit-number">case ${i+1}</div><div class="pit-label">nord</div>`;
+            nPit.addEventListener("click", (function(idx){ return function(){ makeMove(idx); }; })(i));
+            northRow.appendChild(nPit);
+        }
+        
+        // Surbrillance
+        const southName = document.querySelector(".player-south .player-name");
+        const northName = document.querySelector(".player-north .player-name");
+        if(gameState.currentPlayer === "south") {
+            southName.classList.add("active-turn");
+            northName.classList.remove("active-turn");
+        } else {
+            northName.classList.add("active-turn");
+            southName.classList.remove("active-turn");
+        }
+        
+        // Message
+        const msgDiv = document.getElementById("messageArea");
+        if(gameState.winner) {
+            msgDiv.innerHTML = `🏆 VICTOIRE ! ${gameState.winner === "south" ? "SUD" : "NORD"} gagne ! 🏆`;
+        } else if(gameState.gameActive) {
+            msgDiv.innerHTML = `🎲 Tour : ${gameState.currentPlayer === "south" ? "SUD" : "NORD"}`;
+        }
+    }
+    
+    // Événements
+    document.getElementById("joinBtn").addEventListener("click", joinGame);
+    document.getElementById("newGameBtn").addEventListener("click", resetGame);
+    
+    // Chargement initial
+    fetchGameState();
+</script>
+</body>
+</html>
